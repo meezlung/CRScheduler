@@ -1,6 +1,7 @@
 import { CRScraperPreenlistment } from "./utils/crscraper_preenlistment.js";
 import { CRScraperRegistration } from "./utils/crscraper_registration.js";
 import { isLoggedIn } from "./utils/scraper_helpers.js";
+import { exportScrapedDataToCSV } from "./utils/csv_exporter.js";
 
 const workerUrl = chrome.runtime.getURL('./schedule_worker.js');
 
@@ -397,6 +398,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     return crscraper;
   }
 
+  // ----- Download scraped data as CSV -----
+  // Data from whichever of "Fetch Courses" / "Generate Schedules" scraped most recently
+  let lastScrapedData = null;
+  const downloadCsvBtn = document.getElementById('downloadCsvBtn');
+  downloadCsvBtn.addEventListener('click', () => {
+    if (!lastScrapedData) return;
+    exportScrapedDataToCSV(lastScrapedData);
+  });
+  // ----- End download scraped data as CSV -----
+
   // ----- Preferred section(s) filter -----
   // Scraped course data from the "Fetch Courses" step, used to populate the
   // course/section dropdowns below. Empty until a fetch succeeds.
@@ -503,6 +514,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const crscraper = await scrapeCourseUrls(urls, status);
       fetchedCourseData = crscraper.data;
+      lastScrapedData = crscraper.data;
+      downloadCsvBtn.disabled = false;
       refreshPreferredSectionCourseOptions();
       addPreferredSectionBtn.disabled = false;
       status.textContent = `Fetched ${fetchedCourseData.length} course(s). You can now set preferred sections.`;
@@ -647,6 +660,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       // Get HTML pages for each course URL and scrape each table
       const crscraper = await scrapeCourseUrls(urls, loadingStatus);
+      lastScrapedData = crscraper.data;
+      downloadCsvBtn.disabled = false;
 
       // Migrated this into a scheduleWorker
       // const scheduleGenerator = new ScheduleGenerator(crscraper.data);
