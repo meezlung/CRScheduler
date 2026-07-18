@@ -26,14 +26,33 @@
       box-sizing: border-box;
     }
 
+    .content-column {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+    }
+
+    #resultsToolbar {
+      display: flex;
+      justify-content: flex-end;
+      padding: 0.7em 1em 0;
+    }
+
+    #downloadCsvBtn {
+      padding: 0.4em 0.8em;
+    }
+
     #results {
-      margin-top: 20px;
-      margin-bottom: 20px; 
+      margin-top: 10px;
+      margin-bottom: 20px;
       flex: 1;
       padding: 1em;
       box-sizing: border-box;
       overflow-y: auto; /* scrollbar */
       position: relative;
+      min-height: 0;
     }
 
     .sidebar textarea,
@@ -120,6 +139,29 @@
 
     .checkbox-label span {
       font-size: 0.9em;
+    }
+
+    .preferred-section-row {
+      display: flex;
+      gap: 0.4em;
+      align-items: center;
+      margin-bottom: 0.4em;
+    }
+
+    .preferred-section-row select {
+      flex: 1;
+      min-width: 0;
+      font-size: 0.85em;
+    }
+
+    .preferred-section-row button {
+      flex: 0 0 auto;
+      width: auto;
+      padding: 0 0.6em;
+    }
+
+    #addPreferredSectionBtn {
+      margin-bottom: 0.7em;
     }
 
     #example {
@@ -342,6 +384,8 @@
       Example: https://crs.upd.edu.ph/student_registration/class_search/19480,https://crs.upd.edu.ph/student_registration/class_search/18864,https://crs.upd.edu.ph/student_registration/class_search/18862
     </span> -->
 
+    <button id="fetchCoursesBtn" type="button">Fetch Courses</button>
+
     <label for="professorName">Favorite professor(s):</label>
     <input type="text" id="professorName" placeholder="e.g. Atienza, Coronel, Tan">
 
@@ -349,6 +393,10 @@
       <input type="checkbox" id="strictProfMatch">
       <span>Require <strong>all</strong> fave profs to appear in a combo!</span>
     </label>
+
+    <label>Preferred section(s):</label>
+    <div id="preferredSectionsList"></div>
+    <button id="addPreferredSectionBtn" type="button" disabled title="Click &quot;Fetch Courses&quot; first to populate available sections">+ Add preferred section</button>
 
 
     <div id="clearBtnAndStatus">
@@ -377,12 +425,17 @@
     <div id="status"></div>
   </div>
 
-  <div id="results">
-    <div id="loading-overlay-results" class="hidden">
-      <div class="spinner"></div>
-      <span id="loading-status-results">Loading...</span>
+  <div class="content-column">
+    <div id="resultsToolbar">
+      <button id="downloadCsvBtn" type="button" disabled>Download CSV</button>
     </div>
-    <!-- tables will get appended here -->
+    <div id="results">
+      <div id="loading-overlay-results" class="hidden">
+        <div class="spinner"></div>
+        <span id="loading-status-results">Loading...</span>
+      </div>
+      <!-- tables will get appended here -->
+    </div>
   </div>
 
   <script type="module" src="popup.js"></script>

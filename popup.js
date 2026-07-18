@@ -342,6 +342,180 @@ document.addEventListener('DOMContentLoaded', async () => {
   console.log('Preenlistment Priority:', preenlistment_priority);
   console.log('Registration Priority:', registration_priority);
 
+  // Fetches each course URL's HTML and scrapes it into a CRScraper instance.
+  // Shared by the "Fetch Courses" preview and the "Generate Schedules" flow.
+  async function scrapeCourseUrls(urls, statusEl) {
+    // Get HTML pages for each course URL and scrape each table by calling the backend
+    let allSchedules = [];
+    let allCourseHTML = [];
+    let isPreenlismentLink = false;
+    let isRegistrationLink = false;
+    let endpointCall = "";
+    let crscraper;
+
+    let preenlistmentCount = 0;
+    let registrationCount = 0;
+
+    for (let url of urls) {
+      // Remove "https://crs.upd.edu.ph/preenlistment/" or "https://crs.upd.edu.ph/student_registration/" from the URL before displaying
+      let displayUrl = url.replace("https://crs.upd.edu.ph/preenlistment/", "");
+      displayUrl = displayUrl.replace("https://crs.upd.edu.ph/student_registration/", "");
+      statusEl.textContent = `Processing ${displayUrl}...`;
+
+      if (url.includes('/preenlistment')) preenlistmentCount++;
+      if (url.includes('/student_registration')) registrationCount++;
+
+      // Fetch the course page HTML
+      const courseResp = await fetch(url, { credentials: 'include' });
+      const courseHtml = await courseResp.text();
+
+      // The session may have expired since the popup was opened; CRS then
+      // serves the landing/login page instead of the real search results.
+      if (!isLoggedIn(courseHtml)) {
+        throw new Error('Session expired. Login into CRS again.');
+      }
+
+      // Then collect all HTMLs
+      allCourseHTML.push(courseHtml);
+    }
+
+    // Ensure all URLs are of the same type
+    if (preenlistmentCount === urls.length) {
+      endpointCall = '/scrape-links-preenlistment';
+      crscraper = new CRScraperPreenlistment();
+    } else if (registrationCount === urls.length) {
+      endpointCall = '/scrape-links-registration';
+      crscraper = new CRScraperRegistration();
+    } else {
+      throw new Error('All URLs must be either preenlistment or registration links.');
+    }
+
+    crscraper.preenlistmentPriority = preenlistment_priority;
+    crscraper.registrationPriority = registration_priority;
+    crscraper.accessAllPossibleCourseSchedules(allCourseHTML);
+
+    return crscraper;
+  }
+
+  // ----- Preferred section(s) filter -----
+  // Scraped course data from the "Fetch Courses" step, used to populate the
+  // course/section dropdowns below. Empty until a fetch succeeds.
+  let fetchedCourseData = [];
+
+  const fetchCoursesBtn = document.getElementById('fetchCoursesBtn');
+  const preferredSectionsList = document.getElementById('preferredSectionsList');
+  const addPreferredSectionBtn = document.getElementById('addPreferredSectionBtn');
+
+  function getCourseNames() {
+    return fetchedCourseData.map(obj => Object.keys(obj)[0]);
+  }
+
+  function getSectionsForCourse(courseName) {
+    const entry = fetchedCourseData.find(obj => Object.keys(obj)[0] === courseName);
+    if (!entry) return [];
+    return entry[courseName].map(secObj => {
+      const sectionName = Object.keys(secObj)[0];
+      const meets = secObj[sectionName];
+      const timeLabel = meets.map(m => `${m.Day} ${m.Time}`).join(', ');
+      return { name: sectionName, label: `${sectionName} (${timeLabel})` };
+    });
+  }
+
+  function populateSelect(select, options, placeholder) {
+    const current = select.value;
+    select.textContent = '';
+    const placeholderOpt = document.createElement('option');
+    placeholderOpt.value = '';
+    placeholderOpt.textContent = placeholder;
+    select.appendChild(placeholderOpt);
+    options.forEach(opt => {
+      const el = document.createElement('option');
+      el.value = opt.value;
+      el.textContent = opt.label;
+      select.appendChild(el);
+    });
+    if (options.some(opt => opt.value === current)) select.value = current;
+  }
+
+  function createPreferredSectionRow() {
+    const row = document.createElement('div');
+    row.className = 'preferred-section-row';
+
+    const courseSelect = document.createElement('select');
+    const sectionSelect = document.createElement('select');
+
+    populateSelect(courseSelect, getCourseNames().map(c => ({ value: c, label: c })), 'Select course');
+    populateSelect(sectionSelect, [], 'Select section');
+
+    courseSelect.addEventListener('change', () => {
+      populateSelect(
+        sectionSelect,
+        getSectionsForCourse(courseSelect.value).map(s => ({ value: s.name, label: s.label })),
+        'Select section'
+      );
+    });
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.textContent = '✕';
+    removeBtn.addEventListener('click', () => row.remove());
+
+    row.appendChild(courseSelect);
+    row.appendChild(sectionSelect);
+    row.appendChild(removeBtn);
+    return row;
+  }
+
+  function refreshPreferredSectionCourseOptions() {
+    preferredSectionsList.querySelectorAll('.preferred-section-row').forEach(row => {
+      const [courseSelect] = row.querySelectorAll('select');
+      populateSelect(courseSelect, getCourseNames().map(c => ({ value: c, label: c })), 'Select course');
+    });
+  }
+
+  function getPreferredSections() {
+    return Array.from(preferredSectionsList.querySelectorAll('.preferred-section-row'))
+      .map(row => {
+        const [courseSelect, sectionSelect] = row.querySelectorAll('select');
+        return { course: courseSelect.value, section: sectionSelect.value };
+      })
+      .filter(p => p.course && p.section);
+  }
+
+  addPreferredSectionBtn.addEventListener('click', () => {
+    preferredSectionsList.appendChild(createPreferredSectionRow());
+  });
+
+  fetchCoursesBtn.addEventListener('click', async () => {
+    const raw = document.getElementById('urls').value.trim();
+    if (!raw) {
+      status.textContent = 'Please enter at least one URL.';
+      return;
+    }
+    const urls = raw.split(',').map(u => u.trim()).filter(u => u);
+
+    // Only pause the buttons relevant to fetching; leave switchViewBtn/showSimilarBtn
+    // alone since they should stay disabled until a schedule has actually been generated.
+    fetchBtn.disabled = true;
+    fetchCoursesBtn.disabled = true;
+    status.textContent = 'Fetching courses...';
+
+    try {
+      const crscraper = await scrapeCourseUrls(urls, status);
+      fetchedCourseData = crscraper.data;
+      refreshPreferredSectionCourseOptions();
+      addPreferredSectionBtn.disabled = false;
+      status.textContent = `Fetched ${fetchedCourseData.length} course(s). You can now set preferred sections.`;
+    } catch (err) {
+      console.error(err);
+      status.textContent = 'Error: ' + err.message;
+    } finally {
+      fetchBtn.disabled = false;
+      fetchCoursesBtn.disabled = false;
+    }
+  });
+  // ----- End preferred section(s) filter -----
+
   // Fetch from latest RUPP website.
   // Since Promises resolve to Response in this case, we need to use await to avoid unresolved Promises. 
   // This fixes the 'RUPP1JSON' is not a function.
@@ -463,54 +637,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
 
     try {
-      // Get HTML pages for each course URL and scrape each table by calling the backend
-      let allSchedules = [];
-      let allCourseHTML = [];
-      let isPreenlismentLink = false;
-      let isRegistrationLink = false;
-      let endpointCall = "";
-      let crscraper;
-
-      let preenlistmentCount = 0;
-      let registrationCount = 0;
-
-      for (let url of urls) {
-        // Remove "https://crs.upd.edu.ph/preenlistment/" or "https://crs.upd.edu.ph/student_registration/" from the URL before displaying
-        let displayUrl = url.replace("https://crs.upd.edu.ph/preenlistment/", "");
-        displayUrl = displayUrl.replace("https://crs.upd.edu.ph/student_registration/", "");
-        loadingStatus.textContent = `Processing ${displayUrl}...`;
-
-        if (url.includes('/preenlistment')) preenlistmentCount++;
-        if (url.includes('/student_registration')) registrationCount++;
-
-        // Fetch the course page HTML
-        const courseResp = await fetch(url, { credentials: 'include' });
-        const courseHtml = await courseResp.text();
-
-        // The session may have expired since the popup was opened; CRS then
-        // serves the landing/login page instead of the real search results.
-        if (!isLoggedIn(courseHtml)) {
-          throw new Error('Session expired. Login into CRS again.');
-        }
-
-        // Then collect all HTMLs
-        allCourseHTML.push(courseHtml);
-      }
-
-      // Ensure all URLs are of the same type
-      if (preenlistmentCount === urls.length) {
-        endpointCall = '/scrape-links-preenlistment';
-        crscraper = new CRScraperPreenlistment();
-      } else if (registrationCount === urls.length) {
-        endpointCall = '/scrape-links-registration';
-        crscraper = new CRScraperRegistration();
-      } else {
-        throw new Error('All URLs must be either preenlistment or registration links.');
-      }
-
-      crscraper.preenlistmentPriority = preenlistment_priority;
-      crscraper.registrationPriority = registration_priority;
-      crscraper.accessAllPossibleCourseSchedules(allCourseHTML);
+      // Get HTML pages for each course URL and scrape each table
+      const crscraper = await scrapeCourseUrls(urls, loadingStatus);
 
       // Migrated this into a scheduleWorker
       // const scheduleGenerator = new ScheduleGenerator(crscraper.data);
@@ -518,9 +646,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       loadingStatus.textContent = 'Generating schedules...';
 
+      const preferredSections = getPreferredSections();
+      console.log('preferredSections', preferredSections);
+
       scheduleWorker.postMessage({
         type: 'GENERATE_SCHEDULES',
-        payload: { scrapedData: crscraper.data, forbiddenSlots: forbiddenSlots, rawProfs: rawProfs, strict: strict }
+        payload: { scrapedData: crscraper.data, forbiddenSlots: forbiddenSlots, rawProfs: rawProfs, strict: strict, preferredSections: preferredSections }
       });
 
 
