@@ -549,6 +549,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   });
 
+  // Elapsed-time counter shown while the worker is generating schedules
+  let genTimerInterval = null;
+
   document.getElementById('fetchBtn').addEventListener('click', async () => {
     // Fetch from the timetable
     const forbiddenSlots = getBlockedTimes();
@@ -580,10 +583,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       <div id="loading-overlay-results" class="hidden">
         <div class="spinner"></div>
         <span id="loading-status-results">Loading...</span>
+        <div id="genProgressBar" class="progress-bar hidden"><div class="progress-bar-fill"></div></div>
       </div>
     `;
     const loadingResults = document.getElementById('loading-overlay-results');
     const loadingStatus = document.getElementById('loading-status-results');
+    const genProgressBar = document.getElementById('genProgressBar');
 
     // Show loading animation
     loadingResults.classList.remove('hidden');
@@ -598,6 +603,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     scheduleWorker.onmessage = (entry) => {
       const { success, data, error } = entry.data;
+
+      clearInterval(genTimerInterval);
+      document.getElementById('genProgressBar')?.classList.add('hidden');
 
       const loadingResults = document.getElementById('loading-overlay-results');
       if (success) {
@@ -644,7 +652,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       // const scheduleGenerator = new ScheduleGenerator(crscraper.data);
       // const generatedSchedules = scheduleGenerator.generateSchedules();
 
-      loadingStatus.textContent = 'Generating schedules...';
+      // Show a live elapsed-time counter, since generation time varies a lot
+      // with how many courses/sections/conflicts are involved
+      clearInterval(genTimerInterval);
+      const genStartTime = performance.now();
+      loadingStatus.textContent = 'Generating schedules... (0.0s)';
+      genProgressBar.classList.remove('hidden');
+      genTimerInterval = setInterval(() => {
+        const elapsed = ((performance.now() - genStartTime) / 1000).toFixed(1);
+        loadingStatus.textContent = `Generating schedules... (${elapsed}s)`;
+      }, 100);
 
       const preferredSections = getPreferredSections();
       console.log('preferredSections', preferredSections);
@@ -658,6 +675,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     } catch (err) {
       console.error(err);
       status.textContent = 'Error: ' + err.message;
+      clearInterval(genTimerInterval);
+      genProgressBar.classList.add('hidden');
       loadingResults.classList.add('hidden');
       enableButtons(fetchBtn, clearBtn, switchViewBtn, showSimilarBtn);
     }

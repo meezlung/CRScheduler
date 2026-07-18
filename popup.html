@@ -367,6 +367,32 @@
     }
 
     @keyframes spin { to { transform: rotate(360deg) } }
+
+    .progress-bar {
+      width: 200px;
+      height: 6px;
+      background: #eee;
+      border-radius: 3px;
+      overflow: hidden;
+      margin-top: 0.8em;
+    }
+
+    .progress-bar.hidden {
+      display: none;
+    }
+
+    .progress-bar-fill {
+      width: 40%;
+      height: 100%;
+      background: #550000;
+      border-radius: 3px;
+      animation: progress-indeterminate 1.2s ease-in-out infinite;
+    }
+
+    @keyframes progress-indeterminate {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(350%); }
+    }
   </style>
 </head>
 <body>
