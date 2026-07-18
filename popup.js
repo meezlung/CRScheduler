@@ -597,12 +597,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       <div id="loading-overlay-results" class="hidden">
         <div class="spinner"></div>
         <span id="loading-status-results">Loading...</span>
-        <div id="genProgressBar" class="progress-bar hidden"><div class="progress-bar-fill"></div></div>
       </div>
     `;
     const loadingResults = document.getElementById('loading-overlay-results');
     const loadingStatus = document.getElementById('loading-status-results');
-    const genProgressBar = document.getElementById('genProgressBar');
 
     // Show loading animation
     loadingResults.classList.remove('hidden');
@@ -619,7 +617,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       const { success, data, error } = entry.data;
 
       clearInterval(genTimerInterval);
-      document.getElementById('genProgressBar')?.classList.add('hidden');
 
       const loadingResults = document.getElementById('loading-overlay-results');
       if (success) {
@@ -658,9 +655,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       console.error('🛑 Worker message error:', e);
     };
 
-    // Show a live elapsed-time counter + progress bar spanning the whole flow
-    // (fetching/processing URLs through generating schedules), since either
-    // step can be the slow one and generation alone can be too fast to notice.
+    // Show a live elapsed-time counter spanning the whole flow (fetching/
+    // processing URLs through generating schedules), since either step can
+    // be the slow one and generation alone can be too fast to notice.
     clearInterval(genTimerInterval);
     const genStartTime = performance.now();
     let genPhase = 'Starting...';
@@ -669,7 +666,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       loadingStatus.textContent = `${genPhase} (${elapsed}s)`;
     };
     renderGenPhase();
-    genProgressBar.classList.remove('hidden');
     genTimerInterval = setInterval(renderGenPhase, 100);
 
     try {
@@ -701,7 +697,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       console.error(err);
       status.textContent = 'Error: ' + err.message;
       clearInterval(genTimerInterval);
-      genProgressBar.classList.add('hidden');
       loadingResults.classList.add('hidden');
       enableButtons(fetchBtn, clearBtn, switchViewBtn, showSimilarBtn);
     }
