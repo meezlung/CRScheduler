@@ -345,7 +345,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Fetches each course URL's HTML and scrapes it into a CRScraper instance.
   // Shared by the "Fetch Courses" preview and the "Generate Schedules" flow.
-  async function scrapeCourseUrls(urls, statusEl) {
+  // onProgress(text) is called with a human-readable phase description.
+  async function scrapeCourseUrls(urls, onProgress) {
     // Get HTML pages for each course URL and scrape each table by calling the backend
     let allSchedules = [];
     let allCourseHTML = [];
@@ -361,7 +362,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       // Remove "https://crs.upd.edu.ph/preenlistment/" or "https://crs.upd.edu.ph/student_registration/" from the URL before displaying
       let displayUrl = url.replace("https://crs.upd.edu.ph/preenlistment/", "");
       displayUrl = displayUrl.replace("https://crs.upd.edu.ph/student_registration/", "");
-      statusEl.textContent = `Processing ${displayUrl}...`;
+      onProgress(`Processing ${displayUrl}...`);
 
       if (url.includes('/preenlistment')) preenlistmentCount++;
       if (url.includes('/student_registration')) registrationCount++;
@@ -512,7 +513,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     status.textContent = 'Fetching courses...';
 
     try {
-      const crscraper = await scrapeCourseUrls(urls, status);
+      const crscraper = await scrapeCourseUrls(urls, text => { status.textContent = text; });
       fetchedCourseData = crscraper.data;
       lastScrapedData = crscraper.data;
       downloadCsvBtn.disabled = false;
@@ -657,9 +658,26 @@ document.addEventListener('DOMContentLoaded', async () => {
       console.error('🛑 Worker message error:', e);
     };
 
+    // Show a live elapsed-time counter + progress bar spanning the whole flow
+    // (fetching/processing URLs through generating schedules), since either
+    // step can be the slow one and generation alone can be too fast to notice.
+    clearInterval(genTimerInterval);
+    const genStartTime = performance.now();
+    let genPhase = 'Starting...';
+    const renderGenPhase = () => {
+      const elapsed = ((performance.now() - genStartTime) / 1000).toFixed(1);
+      loadingStatus.textContent = `${genPhase} (${elapsed}s)`;
+    };
+    renderGenPhase();
+    genProgressBar.classList.remove('hidden');
+    genTimerInterval = setInterval(renderGenPhase, 100);
+
     try {
       // Get HTML pages for each course URL and scrape each table
-      const crscraper = await scrapeCourseUrls(urls, loadingStatus);
+      const crscraper = await scrapeCourseUrls(urls, text => {
+        genPhase = text;
+        renderGenPhase();
+      });
       lastScrapedData = crscraper.data;
       downloadCsvBtn.disabled = false;
 
@@ -667,16 +685,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       // const scheduleGenerator = new ScheduleGenerator(crscraper.data);
       // const generatedSchedules = scheduleGenerator.generateSchedules();
 
-      // Show a live elapsed-time counter, since generation time varies a lot
-      // with how many courses/sections/conflicts are involved
-      clearInterval(genTimerInterval);
-      const genStartTime = performance.now();
-      loadingStatus.textContent = 'Generating schedules... (0.0s)';
-      genProgressBar.classList.remove('hidden');
-      genTimerInterval = setInterval(() => {
-        const elapsed = ((performance.now() - genStartTime) / 1000).toFixed(1);
-        loadingStatus.textContent = `Generating schedules... (${elapsed}s)`;
-      }, 100);
+      genPhase = 'Generating schedules...';
+      renderGenPhase();
 
       const preferredSections = getPreferredSections();
       console.log('preferredSections', preferredSections);
