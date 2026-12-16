@@ -1,6 +1,7 @@
 import { CRScraperPreenlistment } from "./utils/crscraper_preenlistment.js";
 import { CRScraperRegistration } from "./utils/crscraper_registration.js";
 import { isLoggedIn } from "./utils/scraper_helpers.js";
+import { exportScrapedDataToCSV } from "./utils/csv_exporter.js";
 
 const workerUrl = chrome.runtime.getURL('./schedule_worker.js');
 
@@ -342,6 +343,193 @@ document.addEventListener('DOMContentLoaded', async () => {
   console.log('Preenlistment Priority:', preenlistment_priority);
   console.log('Registration Priority:', registration_priority);
 
+  // Fetches each course URL's HTML and scrapes it into a CRScraper instance.
+  // Shared by the "Fetch Courses" preview and the "Generate Schedules" flow.
+  // onProgress(text) is called with a human-readable phase description.
+  async function scrapeCourseUrls(urls, onProgress) {
+    // Get HTML pages for each course URL and scrape each table by calling the backend
+    let allSchedules = [];
+    let allCourseHTML = [];
+    let isPreenlismentLink = false;
+    let isRegistrationLink = false;
+    let endpointCall = "";
+    let crscraper;
+
+    let preenlistmentCount = 0;
+    let registrationCount = 0;
+
+    for (let url of urls) {
+      // Remove "https://crs.upd.edu.ph/preenlistment/" or "https://crs.upd.edu.ph/student_registration/" from the URL before displaying
+      let displayUrl = url.replace("https://crs.upd.edu.ph/preenlistment/", "");
+      displayUrl = displayUrl.replace("https://crs.upd.edu.ph/student_registration/", "");
+      onProgress(`Processing ${displayUrl}...`);
+
+      if (url.includes('/preenlistment')) preenlistmentCount++;
+      if (url.includes('/student_registration')) registrationCount++;
+
+      // Fetch the course page HTML
+      const courseResp = await fetch(url, { credentials: 'include' });
+      const courseHtml = await courseResp.text();
+
+      // The session may have expired since the popup was opened; CRS then
+      // serves the landing/login page instead of the real search results.
+      if (!isLoggedIn(courseHtml)) {
+        throw new Error('Session expired. Login into CRS again.');
+      }
+
+      // Then collect all HTMLs
+      allCourseHTML.push(courseHtml);
+    }
+
+    // Ensure all URLs are of the same type
+    if (preenlistmentCount === urls.length) {
+      endpointCall = '/scrape-links-preenlistment';
+      crscraper = new CRScraperPreenlistment();
+    } else if (registrationCount === urls.length) {
+      endpointCall = '/scrape-links-registration';
+      crscraper = new CRScraperRegistration();
+    } else {
+      throw new Error('All URLs must be either preenlistment or registration links.');
+    }
+
+    crscraper.preenlistmentPriority = preenlistment_priority;
+    crscraper.registrationPriority = registration_priority;
+    crscraper.accessAllPossibleCourseSchedules(allCourseHTML);
+
+    return crscraper;
+  }
+
+  // ----- Download scraped data as CSV -----
+  // Data from whichever of "Fetch Courses" / "Generate Schedules" scraped most recently
+  let lastScrapedData = null;
+  const downloadCsvBtn = document.getElementById('downloadCsvBtn');
+  downloadCsvBtn.addEventListener('click', () => {
+    if (!lastScrapedData) return;
+    exportScrapedDataToCSV(lastScrapedData);
+  });
+  // ----- End download scraped data as CSV -----
+
+  // ----- Preferred section(s) filter -----
+  // Scraped course data from the "Fetch Courses" step, used to populate the
+  // course/section dropdowns below. Empty until a fetch succeeds.
+  let fetchedCourseData = [];
+
+  const fetchCoursesBtn = document.getElementById('fetchCoursesBtn');
+  const preferredSectionsList = document.getElementById('preferredSectionsList');
+  const addPreferredSectionBtn = document.getElementById('addPreferredSectionBtn');
+
+  function getCourseNames() {
+    return fetchedCourseData.map(obj => Object.keys(obj)[0]);
+  }
+
+  function getSectionsForCourse(courseName) {
+    const entry = fetchedCourseData.find(obj => Object.keys(obj)[0] === courseName);
+    if (!entry) return [];
+    return entry[courseName].map(secObj => {
+      const sectionName = Object.keys(secObj)[0];
+      const meets = secObj[sectionName];
+      const timeLabel = meets.map(m => `${m.Day} ${m.Time}`).join(', ');
+      return { name: sectionName, label: `${sectionName} (${timeLabel})` };
+    });
+  }
+
+  function populateSelect(select, options, placeholder) {
+    const current = select.value;
+    select.textContent = '';
+    const placeholderOpt = document.createElement('option');
+    placeholderOpt.value = '';
+    placeholderOpt.textContent = placeholder;
+    select.appendChild(placeholderOpt);
+    options.forEach(opt => {
+      const el = document.createElement('option');
+      el.value = opt.value;
+      el.textContent = opt.label;
+      select.appendChild(el);
+    });
+    if (options.some(opt => opt.value === current)) select.value = current;
+  }
+
+  function createPreferredSectionRow() {
+    const row = document.createElement('div');
+    row.className = 'preferred-section-row';
+
+    const courseSelect = document.createElement('select');
+    const sectionSelect = document.createElement('select');
+
+    populateSelect(courseSelect, getCourseNames().map(c => ({ value: c, label: c })), 'Select course');
+    populateSelect(sectionSelect, [], 'Select section');
+
+    courseSelect.addEventListener('change', () => {
+      populateSelect(
+        sectionSelect,
+        getSectionsForCourse(courseSelect.value).map(s => ({ value: s.name, label: s.label })),
+        'Select section'
+      );
+    });
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.textContent = '✕';
+    removeBtn.addEventListener('click', () => row.remove());
+
+    row.appendChild(courseSelect);
+    row.appendChild(sectionSelect);
+    row.appendChild(removeBtn);
+    return row;
+  }
+
+  function refreshPreferredSectionCourseOptions() {
+    preferredSectionsList.querySelectorAll('.preferred-section-row').forEach(row => {
+      const [courseSelect] = row.querySelectorAll('select');
+      populateSelect(courseSelect, getCourseNames().map(c => ({ value: c, label: c })), 'Select course');
+    });
+  }
+
+  function getPreferredSections() {
+    return Array.from(preferredSectionsList.querySelectorAll('.preferred-section-row'))
+      .map(row => {
+        const [courseSelect, sectionSelect] = row.querySelectorAll('select');
+        return { course: courseSelect.value, section: sectionSelect.value };
+      })
+      .filter(p => p.course && p.section);
+  }
+
+  addPreferredSectionBtn.addEventListener('click', () => {
+    preferredSectionsList.appendChild(createPreferredSectionRow());
+  });
+
+  fetchCoursesBtn.addEventListener('click', async () => {
+    const raw = document.getElementById('urls').value.trim();
+    if (!raw) {
+      status.textContent = 'Please enter at least one URL.';
+      return;
+    }
+    const urls = raw.split(',').map(u => u.trim()).filter(u => u);
+
+    // Only pause the buttons relevant to fetching; leave switchViewBtn/showSimilarBtn
+    // alone since they should stay disabled until a schedule has actually been generated.
+    fetchBtn.disabled = true;
+    fetchCoursesBtn.disabled = true;
+    status.textContent = 'Fetching courses...';
+
+    try {
+      const crscraper = await scrapeCourseUrls(urls, text => { status.textContent = text; });
+      fetchedCourseData = crscraper.data;
+      lastScrapedData = crscraper.data;
+      downloadCsvBtn.disabled = false;
+      refreshPreferredSectionCourseOptions();
+      addPreferredSectionBtn.disabled = false;
+      status.textContent = `Fetched ${fetchedCourseData.length} course(s). You can now set preferred sections.`;
+    } catch (err) {
+      console.error(err);
+      status.textContent = 'Error: ' + err.message;
+    } finally {
+      fetchBtn.disabled = false;
+      fetchCoursesBtn.disabled = false;
+    }
+  });
+  // ----- End preferred section(s) filter -----
+
   // Fetch from latest RUPP website.
   // Since Promises resolve to Response in this case, we need to use await to avoid unresolved Promises. 
   // This fixes the 'RUPP1JSON' is not a function.
@@ -374,6 +562,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       cell.classList.remove('blocked');
     });
   });
+
+  // Elapsed-time counter shown while the worker is generating schedules
+  let genTimerInterval = null;
 
   document.getElementById('fetchBtn').addEventListener('click', async () => {
     // Fetch from the timetable
@@ -425,6 +616,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     scheduleWorker.onmessage = (entry) => {
       const { success, data, error } = entry.data;
 
+      clearInterval(genTimerInterval);
+
       const loadingResults = document.getElementById('loading-overlay-results');
       if (success) {
         similarShapeCombinations = data.similarShapeCombinations;
@@ -462,71 +655,48 @@ document.addEventListener('DOMContentLoaded', async () => {
       console.error('🛑 Worker message error:', e);
     };
 
+    // Show a live elapsed-time counter spanning the whole flow (fetching/
+    // processing URLs through generating schedules), since either step can
+    // be the slow one and generation alone can be too fast to notice.
+    clearInterval(genTimerInterval);
+    const genStartTime = performance.now();
+    let genPhase = 'Starting...';
+    const renderGenPhase = () => {
+      const elapsed = ((performance.now() - genStartTime) / 1000).toFixed(1);
+      loadingStatus.textContent = `${genPhase} (${elapsed}s)`;
+    };
+    renderGenPhase();
+    genTimerInterval = setInterval(renderGenPhase, 100);
+
     try {
-      // Get HTML pages for each course URL and scrape each table by calling the backend
-      let allSchedules = [];
-      let allCourseHTML = [];
-      let isPreenlismentLink = false;
-      let isRegistrationLink = false;
-      let endpointCall = "";
-      let crscraper;
-
-      let preenlistmentCount = 0;
-      let registrationCount = 0;
-
-      for (let url of urls) {
-        // Remove "https://crs.upd.edu.ph/preenlistment/" or "https://crs.upd.edu.ph/student_registration/" from the URL before displaying
-        let displayUrl = url.replace("https://crs.upd.edu.ph/preenlistment/", "");
-        displayUrl = displayUrl.replace("https://crs.upd.edu.ph/student_registration/", "");
-        loadingStatus.textContent = `Processing ${displayUrl}...`;
-
-        if (url.includes('/preenlistment')) preenlistmentCount++;
-        if (url.includes('/student_registration')) registrationCount++;
-
-        // Fetch the course page HTML
-        const courseResp = await fetch(url, { credentials: 'include' });
-        const courseHtml = await courseResp.text();
-
-        // The session may have expired since the popup was opened; CRS then
-        // serves the landing/login page instead of the real search results.
-        if (!isLoggedIn(courseHtml)) {
-          throw new Error('Session expired. Login into CRS again.');
-        }
-
-        // Then collect all HTMLs
-        allCourseHTML.push(courseHtml);
-      }
-
-      // Ensure all URLs are of the same type
-      if (preenlistmentCount === urls.length) {
-        endpointCall = '/scrape-links-preenlistment';
-        crscraper = new CRScraperPreenlistment();
-      } else if (registrationCount === urls.length) {
-        endpointCall = '/scrape-links-registration';
-        crscraper = new CRScraperRegistration();
-      } else {
-        throw new Error('All URLs must be either preenlistment or registration links.');
-      }
-
-      crscraper.preenlistmentPriority = preenlistment_priority;
-      crscraper.registrationPriority = registration_priority;
-      crscraper.accessAllPossibleCourseSchedules(allCourseHTML);
+      // Get HTML pages for each course URL and scrape each table
+      const crscraper = await scrapeCourseUrls(urls, text => {
+        genPhase = text;
+        renderGenPhase();
+      });
+      lastScrapedData = crscraper.data;
+      downloadCsvBtn.disabled = false;
 
       // Migrated this into a scheduleWorker
       // const scheduleGenerator = new ScheduleGenerator(crscraper.data);
       // const generatedSchedules = scheduleGenerator.generateSchedules();
 
-      loadingStatus.textContent = 'Generating schedules...';
+      genPhase = 'Generating schedules...';
+      renderGenPhase();
+
+      const preferredSections = getPreferredSections();
+      console.log('preferredSections', preferredSections);
 
       scheduleWorker.postMessage({
         type: 'GENERATE_SCHEDULES',
-        payload: { scrapedData: crscraper.data, forbiddenSlots: forbiddenSlots, rawProfs: rawProfs, strict: strict }
+        payload: { scrapedData: crscraper.data, forbiddenSlots: forbiddenSlots, rawProfs: rawProfs, strict: strict, preferredSections: preferredSections }
       });
 
 
     } catch (err) {
       console.error(err);
       status.textContent = 'Error: ' + err.message;
+      clearInterval(genTimerInterval);
       loadingResults.classList.add('hidden');
       enableButtons(fetchBtn, clearBtn, switchViewBtn, showSimilarBtn);
     }
@@ -599,8 +769,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     }, 0);
   }
 
+  // Total credits and combined probability (0-1) of one schedule combination.
+  // All meetings of a section (e.g. lec + lab) are one enlistment and carry the
+  // same Credits/Probability, so each section is counted only once.
+  function summarizeCombo(group) {
+    let credits = 0;
+    let probability = 1;
+    group.forEach(item => {
+      Object.values(item)[0].forEach(sectionObj => {
+        const [meet] = Object.values(sectionObj)[0];
+        if (!meet) return;
+        credits += meet.Credits || 0;
+        if (meet.Probability != null) probability *= Math.max(0, Number(meet.Probability)) / 100;
+      });
+    });
+    return { credits, probability };
+  }
+
   function renderTableChunk(groups) {
-    const cols = ['Course','Section','Day','Time','Instructors','Probability'];
+    const cols = ['Course','Section','Day','Time','Instructors','Credits','Probability'];
     const table = document.createElement('table');
     table.classList.add('sched-table');
 
@@ -630,8 +817,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const headerRow = headerTemplate.cloneNode(true);
       table.appendChild(headerRow);
 
-      // Collect combined probability
-      let combinedProbability = 1;
+      const { credits: totalCredits, probability: combinedProbability } = summarizeCombo(group);
 
       // For each course schedule in this group, add in a row
       group.forEach(item => {
@@ -643,7 +829,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           const sectionName = Object.keys(sectionObj)[0];
           const schedules = sectionObj[sectionName];
 
-          schedules.forEach(details => {
+          schedules.forEach((details, meetIdx) => {
             const row = table.insertRow();
             row.insertCell().textContent = courseKey;
             row.insertCell().textContent = sectionName;
@@ -688,17 +874,28 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             // ---- Instructors Part ----
 
-            
+            // Only on the section's first row, so the column adds up to the total
+            row.insertCell().textContent = meetIdx === 0 ? details.Credits : '';
+
             if (details.Probability !== null) {
               row.insertCell().textContent = String(Math.floor(details.Probability * 100) / 100) + '%';
-              const prob = Math.max(0, details.Probability);
-              combinedProbability *= (Number(prob) / 100);
             } else {
               row.insertCell().textContent = '';
             }
           })
         })
       });
+
+      // Insert total credits under the Credits col
+      const totalCreditsRow = table.insertRow();
+      const totalCreditsCell = totalCreditsRow.insertCell();
+      totalCreditsCell.colSpan = cols.length - 2;
+      totalCreditsCell.style.textAlign = 'right';
+      totalCreditsCell.textContent = 'Total Credits:';
+      const creditsValueCell = totalCreditsRow.insertCell();
+      creditsValueCell.textContent = totalCredits;
+      creditsValueCell.style.fontWeight = 'bold';
+      totalCreditsRow.insertCell(); // Empty Probability col
 
       // Insert probability at the last col
       const combinedProbabilityRow = table.insertRow();
@@ -752,10 +949,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const combinationNumber = document.createElement('div');
       combinationNumber.classList.add('combo-number');      
-      combinationNumber.textContent = `Combination ${i + 1}`; // Shows Combination #1, #2, etc.
+      const { credits: totalCredits, probability: combinedProbability } = summarizeCombo(group);
+      combinationNumber.textContent = `Combination ${i + 1} (${totalCredits} credits)`; // Shows Combination #1, #2, etc.
       combinationHeader.appendChild(combinationNumber)
-
-      let combinedProbability = 1;
 
       const combinedProbabilityHeader = document.createElement('div');
       combinedProbabilityHeader.classList.add('combo-probability');
@@ -794,11 +990,6 @@ document.addEventListener('DOMContentLoaded', async () => {
             const days = parseDays(details.Day);
             const [s, e] = timeToSlots(details.Time);
             const probText = (details.Probability != null) ? `${Math.round(details.Probability * 100) / 100}%` : '';
-            
-            if (details.Probability !== null) {
-              const prob = Math.max(0, details.Probability); // Make probabilities nonnegative!
-              combinedProbability *= (Number(prob) / 100);
-            }
 
             days.forEach(fullDay => {
               const dayIdx = ['Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(fullDay.slice(0, 3));
@@ -864,20 +1055,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Sort first before rendering
     shapeSummaries = shapeSummaries.map(({ slots, groupsForShape }) => {
-      // Collect per‐course section‑probabilities
-      const courseMap = new Map();
+      // Collect per‐course section‑probabilities, once per section
+      const courseMap = new Map(); // course -> Map(section -> probability)
       groupsForShape.forEach(group => {
         group.forEach(item => {
           const course = Object.keys(item)[0];
           item[course].forEach(sectionObj => {
             const section = Object.keys(sectionObj)[0];
-            sectionObj[section].forEach(details => {
-              if (details.Probability != null) {
-                const p = Math.max(0, Number(details.Probability)) / 100;
-                if (!courseMap.has(course)) courseMap.set(course, []);
-                courseMap.get(course).push(p);
-              }
-            });
+            const [meet] = sectionObj[section];
+            if (meet && meet.Probability != null) {
+              const p = Math.max(0, Number(meet.Probability)) / 100;
+              if (!courseMap.has(course)) courseMap.set(course, new Map());
+              courseMap.get(course).set(section, p);
+            }
           });
         });
       });
@@ -885,7 +1075,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       // Multiply each “at‑least‑one‑section” probability together
       let shapeProbability = 1;
       for (let sectionPs of courseMap.values()) {
-        shapeProbability *= probAtLeastOne(sectionPs);
+        shapeProbability *= probAtLeastOne([...sectionPs.values()]);
       }
 
       return { slots, groupsForShape, combinedProbability: shapeProbability };
@@ -913,7 +1103,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const combinationNumber = document.createElement('div');
       combinationNumber.classList.add('combo-number');      
-      combinationNumber.textContent = `Same Shape ${i + 1}`; // Shows Combination #1, #2, etc.
+      const shapeCredits = groupsForShape.map(group => summarizeCombo(group).credits);
+      const minCredits = Math.min(...shapeCredits);
+      const maxCredits = Math.max(...shapeCredits);
+      const creditsText = minCredits === maxCredits ? minCredits : `${minCredits}-${maxCredits}`;
+      combinationNumber.textContent = `Same Shape ${i + 1} (${creditsText} credits)`; // Shows Same Shape #1, #2, etc.
       combinationHeader.appendChild(combinationNumber)
 
       let combinedProbability = 1;

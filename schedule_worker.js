@@ -1,5 +1,5 @@
 export class ScheduleGenerator {
-  constructor(subjectsWithTime, forbiddenSlots = [], rawProfs = [], strict = false) {
+  constructor(subjectsWithTime, forbiddenSlots = [], rawProfs = [], strict = false, preferredSections = []) {
     // this.subjectsWithTime = subjectsWithTime.sort(
     //   (a,b) => Object.values(a)[0].length - Object.values(b)[0].length
     // );
@@ -48,6 +48,14 @@ export class ScheduleGenerator {
     this.rawProfs = rawProfs;
     this.strict = strict;
 
+    // Course -> preferred section name, for hard-filtering which section
+    // of a course is allowed in a generated combo
+    this.preferredSectionMap = new Map(
+      preferredSections
+        .filter(p => p && p.course && p.section)
+        .map(p => [p.course, p.section])
+    );
+
     // For grouping similar shape schedule combinations
     this.similarShapeCombinations = new Map();
 
@@ -55,15 +63,13 @@ export class ScheduleGenerator {
   }
 
   /**
-   * Helper: compute section probability
+   * Helper: section probability as a 0-1 fraction. All meetings of a section
+   * (e.g. lec + lab) are one enlistment and share one probability, so count it once.
    */
   sectionProbability(secObj) {
-    const meets = Object.values(secObj)[0];
-    return meets
-      .map(meet => {
-        const raw = Math.max(0, Number(meet.Probability));
-        return raw;
-      }).reduce((prod, x) => prod * x, 1);
+    const [meet] = Object.values(secObj)[0];
+    if (!meet || meet.Probability == null) return 1;
+    return Math.max(0, Number(meet.Probability)) / 100;
   }
 
   /**
@@ -234,10 +240,12 @@ export class ScheduleGenerator {
    */
   profOK(combo) {
     if (!this.rawProfs.length) return true;
-    const matches = prof => combo.some(item => {
-      const details = Object.values(item)[0][0][Object.keys(Object.values(item)[0][0])[0]][0];
-      return details.Instructors.toLowerCase().includes(prof);
-    });
+    // Check every meeting, since lec and lab can have different instructors
+    const matches = prof => combo.some(item =>
+      Object.values(item)[0].some(secObj =>
+        Object.values(secObj)[0].some(meet => meet.Instructors.toLowerCase().includes(prof))
+      )
+    );
     return this.strict
       ? this.rawProfs.every(matches)
       : this.rawProfs.some(matches);
@@ -293,10 +301,14 @@ export class ScheduleGenerator {
     }
 
     const subj = this.subjectsWithTime[idx], course=Object.keys(subj)[0];
+    const preferredSection = this.preferredSectionMap.get(course);
     for(let secObj of subj[course]){
       if (out.length >= this.maxCombos) break;  // Another safety check just in case
 
       const section = Object.keys(secObj)[0], meets=secObj[section];
+
+      // Prune sections that don't match a user-preferred section for this course
+      if (preferredSection && section !== preferredSection) continue;
 
       // Prune forbidden
       if(this.hitsForbidden(meets)) continue;
@@ -324,14 +336,7 @@ export class ScheduleGenerator {
    */
   combinedProbability(combo) {
     const probs = combo.flatMap(item =>
-      Object.values(item)[0].flatMap(secObj =>
-        Object.values(secObj)[0].map(meet => {
-          if (meet.Probability !== null) {
-            const raw = Math.max(0, Number(meet.Probability));
-            return raw;
-          }  
-        })
-      )
+      Object.values(item)[0].map(secObj => this.sectionProbability(secObj))
     );
     if (probs.length === 0) return 0;
     return probs.reduce((prod, x) => prod * x, 1);
@@ -366,7 +371,7 @@ self.onmessage = ({ data }) => {
 
   if (type === 'GENERATE_SCHEDULES') {
     try {
-      const { scrapedData, forbiddenSlots, rawProfs, strict } = payload;
+      const { scrapedData, forbiddenSlots, rawProfs, strict, preferredSections } = payload;
 
       console.log('Schedule Worker called!');
       console.log('forbiddenSlots in Worker!', forbiddenSlots);
@@ -374,7 +379,7 @@ self.onmessage = ({ data }) => {
       const startTime = performance.now();
 
       // Only keep the heavy computation part here in the worker
-      const scheduleGenerator = new ScheduleGenerator(scrapedData, forbiddenSlots, rawProfs, strict);
+      const scheduleGenerator = new ScheduleGenerator(scrapedData, forbiddenSlots, rawProfs, strict, preferredSections);
       const { generatedSchedules, similarShapeCombinations } = scheduleGenerator.generateSchedules();
 
       console.log('generatedSchedules', generatedSchedules);
