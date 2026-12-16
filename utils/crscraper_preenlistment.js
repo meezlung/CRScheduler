@@ -55,14 +55,13 @@ export class CRScraperPreenlistment {
     const creditsArr = cells[2].innerHTML.split(brSplit).map(s => parseFloat(s.replace(/<[^>]+>/g, '').trim())).filter(n => !isNaN(n));
     const instructorArr = extractInstructors(cells[1].innerHTML);
 
-    // Dynamic slots/demand/remarks
+    // Dynamic slots/demand
     const texts = cells.map(td => td.textContent.replace(/\u00a0/g, '').trim());
     const slotIdx = texts.findIndex(t => /^\d+\s*\/\s*\d+$/.test(t));
     const [availableSlots, totalSlots] = slotIdx >= 0 ? texts[slotIdx].split('/').map(n => parseInt(n, 10)) : [0, 0];
     const demandIdx = texts.findIndex((t, i) => i > slotIdx && /^\d+$/.test(t));
     const demand = demandIdx >= 0 ? parseInt(texts[demandIdx], 10) : 0;
-    const remarksIdx = texts.findIndex((t, i) => i > 1 && i < slotIdx);
-    const remarks = remarksIdx >= 0 ? texts[remarksIdx] : '';
+    const remarks = texts[4]; // Remarks column, right after Schedule
 
     // Pre-parse meets (each meet's Instructors is the per-meeting line from
     // the Schedule cell itself, e.g. "Concealed" or a real name, when present)
