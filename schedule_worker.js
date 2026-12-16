@@ -242,10 +242,12 @@ export class ScheduleGenerator {
    */
   profOK(combo) {
     if (!this.rawProfs.length) return true;
-    const matches = prof => combo.some(item => {
-      const details = Object.values(item)[0][0][Object.keys(Object.values(item)[0][0])[0]][0];
-      return details.Instructors.toLowerCase().includes(prof);
-    });
+    // Check every meeting, since lec and lab can have different instructors
+    const matches = prof => combo.some(item =>
+      Object.values(item)[0].some(secObj =>
+        Object.values(secObj)[0].some(meet => meet.Instructors.toLowerCase().includes(prof))
+      )
+    );
     return this.strict
       ? this.rawProfs.every(matches)
       : this.rawProfs.some(matches);
